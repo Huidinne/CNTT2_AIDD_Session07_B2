@@ -1,5 +1,6 @@
 import {createServer} from 'node:http';
 import {db} from './db.js';
+import {BOOKING_SELECT, listBookings, transferBooking} from './bookings.js';
 
 const send = (response, status, body) => {
   response.writeHead(status, {'content-type': 'application/json; charset=utf-8'});
@@ -12,25 +13,13 @@ const readJson = async (request) => {
   return JSON.parse(raw);
 };
 
-const BOOKING_SELECT = `
-  SELECT b.id, b.room_id AS roomId, r.name AS roomName, b.owner, b.title,
-         b.date, b.start_time AS startTime, b.end_time AS endTime
-  FROM bookings b
-  JOIN rooms r ON r.id = b.room_id
-`;
-
 createServer(async (request, response) => {
   const url = new URL(request.url, 'http://localhost');
   if (request.method === 'GET' && url.pathname === '/api/rooms') {
     return send(response, 200, db.prepare('SELECT * FROM rooms').all());
   }
   if (request.method === 'GET' && url.pathname === '/api/bookings') {
-    const owner = url.searchParams.get('owner');
-    const baseQuery = `${BOOKING_SELECT} WHERE b.cancelled_at IS NULL`;
-    const rows = owner
-      ? db.prepare(`${baseQuery} AND b.owner = ? ORDER BY b.date ASC, b.start_time ASC`).all(owner)
-      : db.prepare(`${baseQuery} ORDER BY b.date ASC, b.start_time ASC`).all();
-    return send(response, 200, rows);
+    return send(response, 200, listBookings(db, url.searchParams.get('owner')));
   }
   if (request.method === 'POST' && url.pathname === '/api/bookings') {
     let body;
@@ -77,7 +66,7 @@ createServer(async (request, response) => {
       return send(response, 400, {error: 'Thông tin chưa hợp lệ'});
     }
     const existing = db
-      .prepare('SELECT id, room_id, owner, title, date FROM bookings WHERE id = ? AND cancelled_at IS NULL')
+      .prepare('SELECT id, room_id, owner, title, date, transferred_from, transferred_at FROM bookings WHERE id = ? AND cancelled_at IS NULL')
       .get(id);
     if (!existing) {
       return send(response, 404, {error: 'Không tìm thấy'});
@@ -99,8 +88,10 @@ createServer(async (request, response) => {
         return send(response, 404, {error: 'Không tìm thấy'});
       }
       const inserted = db
-        .prepare('INSERT INTO bookings (room_id, owner, title, date, start_time, end_time) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(existing.room_id, existing.owner, existing.title, existing.date, startTime, endTime);
+        .prepare(`INSERT INTO bookings (room_id, owner, title, date, start_time, end_time, transferred_from, transferred_at)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(existing.room_id, existing.owner, existing.title, existing.date, startTime, endTime,
+          existing.transferred_from, existing.transferred_at);
       newId = Number(inserted.lastInsertRowid);
       db.exec('COMMIT');
     } catch (err) {
@@ -109,6 +100,17 @@ createServer(async (request, response) => {
     }
     const booking = db.prepare(`${BOOKING_SELECT} WHERE b.id = ?`).get(newId);
     return send(response, 200, {ok: true, booking});
+  }
+  const transferMatch = url.pathname.match(/^\/api\/bookings\/(\d+)\/transfer$/);
+  if (request.method === 'PATCH' && transferMatch) {
+    let body;
+    try {
+      body = await readJson(request);
+    } catch {
+      return send(response, 400, {error: 'Thông tin chưa hợp lệ'});
+    }
+    const result = transferBooking(db, Number(transferMatch[1]), body, new Date());
+    return send(response, result.status, result.body);
   }
   return send(response, 404, {error: 'Không tìm thấy'});
 }).listen(5191, () => console.log('API: http://localhost:5191'));
