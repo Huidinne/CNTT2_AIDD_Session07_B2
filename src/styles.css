@@ -260,3 +260,43 @@ select {
 .room-book-btn {
   width: 100%;
 }
+
+.booking-transfer-form {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.booking-transfer-form p {
+  margin: 0 0 8px;
+}
+
+.booking-transfer-form .btn-secondary {
+  background: #ffffff;
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.booking-received {
+  margin: 4px 0 0;
+  font-size: 0.85rem;
+  font-style: italic;
+  color: var(--muted);
+}
+
+.viewer-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.viewer-form label {
+  margin-bottom: 0;
+}
+
+.notice-text {
+  color: #1d7a3a;
+  margin: 0 0 12px;
+}

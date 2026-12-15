@@ -11,10 +11,21 @@ function formatDate(isoDate) {
   return `${weekday}, ${dd}/${mm}`;
 }
 
+const pad = (n) => String(n).padStart(2, '0');
+
+// Cùng quy tắc với hasStarted() ở server/bookings.js, nhưng đảo nghĩa.
+function isUpcoming(booking, now = new Date()) {
+  const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  return `${booking.date}T${booking.startTime}` > stamp;
+}
+
 export default function MyBookings({onBookRoom}) {
+  const [viewer, setViewer] = useState('Nam');
+  const [viewerInput, setViewerInput] = useState('Nam');
   const [bookings, setBookings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [confirmingId, setConfirmingId] = useState(null);
   const [cancellingId, setCancellingId] = useState(null);
   const [editingId, setEditingId] = useState(null);
@@ -22,10 +33,26 @@ export default function MyBookings({onBookRoom}) {
   const [editStartTime, setEditStartTime] = useState('');
   const [editEndTime, setEditEndTime] = useState('');
   const [editError, setEditError] = useState('');
+  const [transferringId, setTransferringId] = useState(null);
+  const [transferName, setTransferName] = useState('');
+  const [confirmTransfer, setConfirmTransfer] = useState(false);
+  const [transferError, setTransferError] = useState('');
+  const [sendingTransfer, setSendingTransfer] = useState(false);
+
+  const closeAll = () => {
+    setConfirmingId(null);
+    setEditingId(null);
+    setEditError('');
+    setTransferringId(null);
+    setConfirmTransfer(false);
+    setTransferError('');
+  };
 
   useEffect(() => {
     let active = true;
-    fetch('/api/bookings?owner=Nam')
+    setLoading(true);
+    setError('');
+    fetch(`/api/bookings?owner=${encodeURIComponent(viewer)}`)
       .then((response) => {
         if (!response.ok) throw new Error('Không tải được danh sách lịch');
         return response.json();
@@ -45,7 +72,16 @@ export default function MyBookings({onBookRoom}) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [viewer]);
+
+  const changeViewer = (event) => {
+    event.preventDefault();
+    const name = viewerInput.trim();
+    if (!name) return;
+    closeAll();
+    setNotice('');
+    setViewer(name);
+  };
 
   const cancelBooking = async (id) => {
     setCancellingId(id);
@@ -66,16 +102,11 @@ export default function MyBookings({onBookRoom}) {
   };
 
   const startEditing = (booking) => {
-    setConfirmingId(null);
+    closeAll();
+    setNotice('');
     setEditingId(booking.id);
     setEditStartTime(booking.startTime);
     setEditEndTime(booking.endTime);
-    setEditError('');
-  };
-
-  const cancelEditing = () => {
-    setEditingId(null);
-    setEditError('');
   };
 
   const saveTimeChange = async (event, id) => {
@@ -113,14 +144,61 @@ export default function MyBookings({onBookRoom}) {
     }
   };
 
-  if (loading) {
-    return <p className="status-text">Đang tải lịch đặt phòng...</p>;
-  }
+  const startTransfer = (booking) => {
+    closeAll();
+    setNotice('');
+    setTransferringId(booking.id);
+    setTransferName('');
+  };
+
+  const askTransfer = (event) => {
+    event.preventDefault();
+    if (!transferName.trim()) {
+      setTransferError('Vui lòng nhập tên đồng nghiệp');
+      return;
+    }
+    setTransferError('');
+    setConfirmTransfer(true);
+  };
+
+  const sendTransfer = async (booking) => {
+    setSendingTransfer(true);
+    setTransferError('');
+    try {
+      const response = await fetch(`/api/bookings/${booking.id}/transfer`, {
+        method: 'PATCH',
+        headers: {'content-type': 'application/json'},
+        body: JSON.stringify({currentOwner: viewer, newOwner: transferName.trim()}),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(result.error || 'Không thể chuyển lịch');
+      }
+      setBookings((prev) => prev.filter((item) => item.id !== booking.id));
+      closeAll();
+      setNotice(`Đã chuyển lịch “${booking.title}” cho ${result.booking.owner}`);
+    } catch (err) {
+      setConfirmTransfer(false);
+      setTransferError(err.message);
+    } finally {
+      setSendingTransfer(false);
+    }
+  };
 
   return (
     <section className="my-bookings">
+      <form className="viewer-form" onSubmit={changeViewer}>
+        <label>
+          Xem lịch của
+          <input value={viewerInput} onChange={(event) => setViewerInput(event.target.value)} />
+        </label>
+        <button type="submit" className="btn-secondary">Xem</button>
+      </form>
+      {notice && <p className="notice-text">{notice}</p>}
       {error && <p className="error-text">{error}</p>}
-      {bookings.length === 0 ? (
+      {loading ? (
+        <p className="status-text">Đang tải lịch đặt phòng...</p>
+      ) : bookings.length === 0 ? (
         <div className="empty-state">
           <p>Bạn chưa có lịch đặt phòng nào.</p>
           <button type="button" className="btn-primary" onClick={onBookRoom}>
@@ -132,6 +210,7 @@ export default function MyBookings({onBookRoom}) {
           {bookings.map((booking) => {
             const isEditing = editingId === booking.id;
             const isConfirming = confirmingId === booking.id;
+            const isTransferring = transferringId === booking.id;
 
             return (
               <article key={booking.id} className="booking-card">
@@ -142,6 +221,9 @@ export default function MyBookings({onBookRoom}) {
                     <p className="booking-time">
                       {formatDate(booking.date)} · {booking.startTime}–{booking.endTime}
                     </p>
+                    {booking.transferredFrom && (
+                      <p className="booking-received">Nhận từ {booking.transferredFrom}</p>
+                    )}
                   </div>
                   <div className="booking-actions">
                     {isConfirming ? (
@@ -164,21 +246,23 @@ export default function MyBookings({onBookRoom}) {
                         </button>
                       </>
                     ) : (
-                      !isEditing && (
+                      !isEditing &&
+                      !isTransferring && (
                         <>
-                          <button
-                            type="button"
-                            className="btn-secondary"
-                            onClick={() => startEditing(booking)}
-                          >
+                          <button type="button" className="btn-secondary" onClick={() => startEditing(booking)}>
                             Đổi giờ
                           </button>
+                          {isUpcoming(booking) && (
+                            <button type="button" className="btn-secondary" onClick={() => startTransfer(booking)}>
+                              Chuyển lịch
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="btn-secondary"
                             onClick={() => {
-                              setEditingId(null);
-                              setEditError('');
+                              closeAll();
+                              setNotice('');
                               setConfirmingId(booking.id);
                             }}
                           >
@@ -218,13 +302,50 @@ export default function MyBookings({onBookRoom}) {
                         type="button"
                         className="btn-secondary"
                         disabled={savingId === booking.id}
-                        onClick={cancelEditing}
+                        onClick={closeAll}
                       >
                         Đóng
                       </button>
                     </div>
                   </form>
                 )}
+                {isTransferring &&
+                  (confirmTransfer ? (
+                    <div className="booking-transfer-form">
+                      <p>
+                        Chuyển lịch “{booking.title}” cho {transferName.trim()}?
+                      </p>
+                      <div className="booking-edit-actions">
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          disabled={sendingTransfer}
+                          onClick={() => sendTransfer(booking)}
+                        >
+                          Chắc chắn chuyển
+                        </button>
+                        <button type="button" className="btn-secondary" disabled={sendingTransfer} onClick={closeAll}>
+                          Giữ lại
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <form className="booking-transfer-form" onSubmit={askTransfer}>
+                      <label>
+                        Chuyển cho
+                        <input value={transferName} onChange={(event) => setTransferName(event.target.value)} />
+                      </label>
+                      {transferError && <p className="booking-edit-error">{transferError}</p>}
+                      <div className="booking-edit-actions">
+                        <button type="submit" className="btn-primary">
+                          Chuyển
+                        </button>
+                        <button type="button" className="btn-secondary" onClick={closeAll}>
+                          Đóng
+                        </button>
+                      </div>
+                    </form>
+                  ))}
               </article>
             );
           })}
